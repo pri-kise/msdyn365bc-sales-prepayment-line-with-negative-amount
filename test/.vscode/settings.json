@@ -77,7 +77,7 @@
   "CRS.FileNamePattern": "<ObjectNameShort>.<ObjectTypeShortPascalCase>.al",
   "CRS.FileNamePatternExtensions": "<ObjectNameShort>.<ObjectTypeShortPascalCase>.al",
   "CRS.FileNamePatternPageCustomizations": "<ObjectNameShort>.<ObjectTypeShortPascalCase>.al",
-  "CRS.ObjectNamePrefix": "PTE ",
+  "CRS.ObjectNamePrefix": "PTE_T ",
   "CRS.OnSaveAlFileAction": "Rename",
   "CRS.RemovePrefixFromFilename": true,
   "xliffSync.autoCheckMissingTranslations": true,

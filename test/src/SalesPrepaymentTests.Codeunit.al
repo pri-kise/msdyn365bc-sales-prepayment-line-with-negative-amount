@@ -1,4 +1,4 @@
-codeunit 90000 "PTE SalesPrepaymentTests"
+codeunit 90001 "PTE_T SalesPrepaymentTests"
 {
     Access = Internal;
     Description = 'Description';
@@ -30,14 +30,14 @@ codeunit 90000 "PTE SalesPrepaymentTests"
 
     local procedure Initialize()
     begin
-        LibraryTestInitialize.OnTestInitialize(Codeunit::"PTE SalesPrepaymentTests");
+        LibraryTestInitialize.OnTestInitialize(Codeunit::"PTE_T SalesPrepaymentTests");
         ClearLastError();
         LibraryVariableStorage.Clear();
         LibrarySetupStorage.Restore();
         if IsInitialized then
             exit;
 
-        LibraryTestInitialize.OnBeforeTestSuiteInitialize(Codeunit::"PTE SalesPrepaymentTests");
+        LibraryTestInitialize.OnBeforeTestSuiteInitialize(Codeunit::"PTE_T SalesPrepaymentTests");
 
         Any.SetDefaultSeed();
 
@@ -49,7 +49,7 @@ codeunit 90000 "PTE SalesPrepaymentTests"
 
         LibrarySetupStorage.Save(Database::"Sales & Receivables Setup");
 
-        LibraryTestInitialize.OnAfterTestSuiteInitialize(Codeunit::"PTE SalesPrepaymentTests");
+        LibraryTestInitialize.OnAfterTestSuiteInitialize(Codeunit::"PTE_T SalesPrepaymentTests");
     end;
 
     [Test]
@@ -71,6 +71,36 @@ codeunit 90000 "PTE SalesPrepaymentTests"
         // [GIVEN] Sales order: Prices Excluding VAT, 100% prepayment,
         //         Line 1 (price=1000, line disc=10%), Line 2 (price=1000, line disc=20%), Line 3 (price=-1000, no VAT)
         CreatePrepmtSalesOrderExclVATWithLineDiscAndNegNoVATLine(CustomerGlobal, OrderSalesHeader, OrderSalesLine);
+
+        // [GIVEN] Invoice discount manually set to 10% (applies to Lines 1+2 only; Line 3 has Allow Inv. Disc. = false)
+        SetInvDiscountManuallySimiliarToUI(10, OrderSalesHeader, OrderSalesLine);
+
+        // [WHEN] Prepayment invoice is posted
+        SalesInvoiceHeader.Get(LibrarySales.PostSalesPrepaymentInvoice(OrderSalesHeader));
+
+        // [THEN] Invoice amount matches the sum of Prepmt. Line Amounts on the order lines
+        VerifyPrepaymentInvoiceMatchesLinePrepaymtAmounts(OrderSalesHeader, SalesInvoiceHeader);
+    end;
+
+    [Test]
+    procedure OrderWithPricesInclVAT_LineDisc_ManualInvDisc_NegativePriceNoVATLine_PrepaymentInvoice_Test()
+    var
+        OrderSalesHeader: Record "Sales Header";
+        SalesInvoiceHeader: Record "Sales Invoice Header";
+        OrderSalesLine: Record "Sales Line";
+    begin
+        // [FEATURE] [Sales Prepayment]
+        // [SCENARIO] Prices Including VAT, 100% prepayment, two item lines with line discounts (10%/20%),
+        //            one non-inventory no-VAT negative-price line (unit price -1000, Allow Invoice Disc. = false),
+        //            and a manually entered 10% invoice discount.
+        //            Bug: UpdateDifferenceAmount in Codeunit 442 uses SalesHeader.Amount as cap which includes
+        //            the negative no-VAT line, potentially causing incorrect buffer reduction.
+        //            This test demonstrates the error — no fix is applied.
+        Initialize();
+
+        // [GIVEN] Sales order: Prices Including VAT, 100% prepayment,
+        //         Line 1 (price=1000, line disc=10%), Line 2 (price=1000, line disc=20%), Line 3 (price=-1000, no VAT)
+        CreatePrepmtSalesOrderInclVATWithLineDiscAndNegNoVATLine(CustomerGlobal, OrderSalesHeader, OrderSalesLine);
 
         // [GIVEN] Invoice discount manually set to 10% (applies to Lines 1+2 only; Line 3 has Allow Inv. Disc. = false)
         SetInvDiscountManuallySimiliarToUI(10, OrderSalesHeader, OrderSalesLine);
@@ -147,8 +177,42 @@ codeunit 90000 "PTE SalesPrepaymentTests"
         SecondSalesLine.Validate("Line Discount %", 20);
         SecondSalesLine.Modify(true);
 
-        // Line 3: non-inventory, 0% VAT, negative unit price → Line Amount = -1000; Prepmt % auto-cleared
+        // Line 3: non-inventory, 0% VAT, negative unit price → Line Amount = -1000
+        //         Prepayment % must be set to 0 first so BC accepts the negative unit price
         LibrarySales.CreateSalesLine(NegDiscountSalesLine, SalesHeader, NegDiscountSalesLine.Type::Item, NegativeNoVATItemGlobal."No.", 1);
+        NegDiscountSalesLine.Validate("Prepayment %", 0);
+        NegDiscountSalesLine.Validate("Unit Price", -1000);
+        NegDiscountSalesLine.Modify(true);
+
+        SalesLine.Get(SalesLine.RecordId());
+    end;
+
+    local procedure CreatePrepmtSalesOrderInclVATWithLineDiscAndNegNoVATLine(Customer: Record Customer; var SalesHeader: Record "Sales Header"; var SalesLine: Record "Sales Line")
+    var
+        NegDiscountSalesLine: Record "Sales Line";
+        SecondSalesLine: Record "Sales Line";
+    begin
+        LibrarySales.CreateSalesHeader(SalesHeader, SalesHeader."Document Type"::Order, Customer."No.");
+        SalesHeader.Validate("Prices Including VAT", true);
+        SalesHeader.Validate("Prepayment %", 100);
+        SalesHeader.Modify(true);
+
+        // Line 1: unit price 1000 incl. VAT, 10% line discount → Line Amount = 900
+        LibrarySales.CreateSalesLine(SalesLine, SalesHeader, SalesLine.Type::Item, ItemGlobal."No.", 1);
+        SalesLine.Validate("Unit Price", 1000);
+        SalesLine.Validate("Line Discount %", 10);
+        SalesLine.Modify(true);
+
+        // Line 2: unit price 1000 incl. VAT, 20% line discount → Line Amount = 800
+        LibrarySales.CreateSalesLine(SecondSalesLine, SalesHeader, SecondSalesLine.Type::Item, ItemGlobal."No.", 1);
+        SecondSalesLine.Validate("Unit Price", 1000);
+        SecondSalesLine.Validate("Line Discount %", 20);
+        SecondSalesLine.Modify(true);
+
+        // Line 3: non-inventory, 0% VAT, negative unit price → Line Amount = -1000
+        //         Prepayment % must be set to 0 first so BC accepts the negative unit price
+        LibrarySales.CreateSalesLine(NegDiscountSalesLine, SalesHeader, NegDiscountSalesLine.Type::Item, NegativeNoVATItemGlobal."No.", 1);
+        NegDiscountSalesLine.Validate("Prepayment %", 0);
         NegDiscountSalesLine.Validate("Unit Price", -1000);
         NegDiscountSalesLine.Modify(true);
 
