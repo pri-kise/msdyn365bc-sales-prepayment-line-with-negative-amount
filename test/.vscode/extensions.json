@@ -1,0 +1,22 @@
+{
+    // See http://go.microsoft.com/fwlink/?LinkId=827846
+    // for the documentation about the extensions.json format
+    "recommendations": [
+        "ms-dynamics-smb.al",
+        "waldo.crs-al-language-extension",
+        "andrzejzwierzchowski.al-code-outline",
+        "rasmus.al-var-helper",
+        "ClipDynamics.al-language-tools",
+        "kine.navertical",
+        "rvanbekkum.xliff-sync",
+        "eamodio.gitlens",
+        "mhutchie.git-graph",
+        "david-rickard.git-diff-and-merge-tool",
+        "ms-vscode.powershell",
+        "heaths.vscode-guid",
+        "Gruntfuggly.todo-tree",
+        "stefanmaron.businesscentral-lintercop",
+        "humao.rest-client",
+        "vjeko.vjeko-al-objid"
+    ],
+}
