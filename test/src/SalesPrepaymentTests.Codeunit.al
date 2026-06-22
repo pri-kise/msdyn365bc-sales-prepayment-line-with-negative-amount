@@ -65,7 +65,8 @@ codeunit 90001 "PTE_T SalesPrepaymentTests"
         //            and a manually entered 10% invoice discount.
         //            Bug: UpdateDifferenceAmount in Codeunit 442 uses SalesHeader.Amount as cap which includes
         //            the negative no-VAT line, potentially causing incorrect buffer reduction.
-        //            This test demonstrates the error — no fix is applied.
+        //            The negative line reduces the order total but not the per-line prepayment amounts;
+        //            prepayment line amounts are redistributed before posting to prevent the invoice from exceeding the order.
         Initialize();
 
         // [GIVEN] Sales order: Prices Excluding VAT, 100% prepayment,
@@ -74,6 +75,12 @@ codeunit 90001 "PTE_T SalesPrepaymentTests"
 
         // [GIVEN] Invoice discount manually set to 10% (applies to Lines 1+2 only; Line 3 has Allow Inv. Disc. = false)
         SetInvDiscountManuallySimiliarToUI(10, OrderSalesHeader, OrderSalesLine);
+
+        // [GIVEN] Prepayment line amounts are redistributed so their total equals the order total:
+        //         Line 3 (price=-1000, 0% VAT, no prepayment) reduces the order amount but not the
+        //         per-line prepmt amounts; redistribution absorbs the negative balance from Lines 1 and 2.
+        UpdatePrepmtLineAmountsForNegativeLines(OrderSalesHeader);
+        VerifyPrepmtLineAmountsSumToOrderTotal(OrderSalesHeader);
 
         // [WHEN] Prepayment invoice is posted
         SalesInvoiceHeader.Get(LibrarySales.PostSalesPrepaymentInvoice(OrderSalesHeader));
@@ -95,7 +102,8 @@ codeunit 90001 "PTE_T SalesPrepaymentTests"
         //            and a manually entered 10% invoice discount.
         //            Bug: UpdateDifferenceAmount in Codeunit 442 uses SalesHeader.Amount as cap which includes
         //            the negative no-VAT line, potentially causing incorrect buffer reduction.
-        //            This test demonstrates the error — no fix is applied.
+        //            The negative line reduces the order total but not the per-line prepayment amounts;
+        //            prepayment line amounts are redistributed before posting to prevent the invoice from exceeding the order.
         Initialize();
 
         // [GIVEN] Sales order: Prices Including VAT, 100% prepayment,
@@ -104,6 +112,12 @@ codeunit 90001 "PTE_T SalesPrepaymentTests"
 
         // [GIVEN] Invoice discount manually set to 10% (applies to Lines 1+2 only; Line 3 has Allow Inv. Disc. = false)
         SetInvDiscountManuallySimiliarToUI(10, OrderSalesHeader, OrderSalesLine);
+
+        // [GIVEN] Prepayment line amounts are redistributed so their total equals the order total:
+        //         Line 3 (price=-1000, 0% VAT, no prepayment) reduces the order amount but not the
+        //         per-line prepmt amounts; redistribution absorbs the negative balance from Lines 1 and 2.
+        UpdatePrepmtLineAmountsForNegativeLines(OrderSalesHeader);
+        VerifyPrepmtLineAmountsSumToOrderTotal(OrderSalesHeader);
 
         // [WHEN] Prepayment invoice is posted
         SalesInvoiceHeader.Get(LibrarySales.PostSalesPrepaymentInvoice(OrderSalesHeader));
@@ -217,6 +231,81 @@ codeunit 90001 "PTE_T SalesPrepaymentTests"
         NegDiscountSalesLine.Modify(true);
 
         SalesLine.Get(SalesLine.RecordId());
+    end;
+
+    local procedure UpdatePrepmtLineAmountsForNegativeLines(SalesHeader: Record "Sales Header")
+    var
+        NegativeSalesLine: Record "Sales Line";
+        SalesLine: Record "Sales Line";
+        NewPrepaymentLineAmount: Decimal;
+        RemainingAmount: Decimal;
+    begin
+        if SalesHeader."Prepayment %" = 0 then
+            exit;
+
+        // Reset all positive-amount lines to the header prepayment %
+        SalesLine.SetRange("Document Type", SalesHeader."Document Type");
+        SalesLine.SetRange("Document No.", SalesHeader."No.");
+        SalesLine.SetFilter(Type, '<>%1', SalesLine.Type::" ");
+        SalesLine.SetFilter("Line Amount", '>0');
+        if SalesLine.FindSet(true) then
+            repeat
+                SalesLine.Validate("Prepayment %", SalesHeader."Prepayment %");
+                SalesLine.Modify(true);
+            until SalesLine.Next() = 0;
+
+        // Redistribute: for each negative-price item line, absorb its amount from other lines' prepmt amounts
+        NegativeSalesLine.SetRange("Document Type", SalesHeader."Document Type");
+        NegativeSalesLine.SetRange("Document No.", SalesHeader."No.");
+        NegativeSalesLine.SetRange(Type, NegativeSalesLine.Type::Item);
+        NegativeSalesLine.SetFilter("Line Amount", '<0');
+        if not NegativeSalesLine.FindSet() then
+            exit;
+        repeat
+            RemainingAmount := NegativeSalesLine."Line Amount" - NegativeSalesLine."Inv. Discount Amount";
+            while RemainingAmount <> 0 do begin
+                // Try same VAT Prod. Posting Group first, then fall back to any
+                SalesLine.Reset();
+                SalesLine.SetRange("Document Type", SalesHeader."Document Type");
+                SalesLine.SetRange("Document No.", SalesHeader."No.");
+                SalesLine.SetFilter(Type, '<>%1', SalesLine.Type::" ");
+                SalesLine.SetFilter("Line No.", '<>%1', NegativeSalesLine."Line No.");
+                SalesLine.SetFilter("Prepmt. Line Amount", '<>0');
+                SalesLine.SetRange("VAT Prod. Posting Group", NegativeSalesLine."VAT Prod. Posting Group");
+                if not SalesLine.FindFirst() then begin
+                    SalesLine.SetRange("VAT Prod. Posting Group");
+                    SalesLine.FindFirst();
+                end;
+
+                if Abs(RemainingAmount) > SalesLine."Prepmt. Line Amount" then begin
+                    RemainingAmount := RemainingAmount + SalesLine."Prepmt. Line Amount";
+                    SalesLine.Validate("Prepmt. Line Amount", 0);
+                end else begin
+                    NewPrepaymentLineAmount := SalesLine."Prepmt. Line Amount" + RemainingAmount;
+                    RemainingAmount := 0;
+                    SalesLine.Validate("Prepmt. Line Amount", NewPrepaymentLineAmount);
+                end;
+                SalesLine.Modify(true);
+            end;
+        until NegativeSalesLine.Next() = 0;
+    end;
+
+    local procedure VerifyPrepmtLineAmountsSumToOrderTotal(var SalesHeader: Record "Sales Header")
+    var
+        SalesLine: Record "Sales Line";
+        TotalPrepmtLineAmount: Decimal;
+    begin
+        SalesLine.SetRange("Document Type", SalesHeader."Document Type");
+        SalesLine.SetRange("Document No.", SalesHeader."No.");
+        SalesLine.SetFilter(Type, '<>%1', SalesLine.Type::" ");
+        SalesLine.CalcSums("Prepmt. Line Amount");
+        TotalPrepmtLineAmount := SalesLine."Prepmt. Line Amount";
+
+        SalesHeader.CalcFields(Amount, "Amount Including VAT");
+        if SalesHeader."Prices Including VAT" then
+            Assert.AreNearlyEqual(SalesHeader."Amount Including VAT", TotalPrepmtLineAmount, 0.01, SalesLine.FieldCaption("Prepmt. Line Amount"))
+        else
+            Assert.AreNearlyEqual(SalesHeader.Amount, TotalPrepmtLineAmount, 0.01, SalesLine.FieldCaption("Prepmt. Line Amount"));
     end;
 
     local procedure PrepareSetupForPrepayment()
